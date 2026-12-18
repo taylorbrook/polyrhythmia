@@ -4,6 +4,10 @@ var wheel_sets = []
 var spoke_step = 0.0
 @onready var song_player:AnimationPlayer = get_tree().current_scene.get_node("SongPlayer")
 
+# How early (song seconds) the next wheel swings in before its first note.
+# Matches the original behaviour at the default tempo.
+const SWITCH_LEAD := 0.125
+
 var rcount = 0
 var is_onewheel=false
 func _process(_delta):
@@ -11,10 +15,10 @@ func _process(_delta):
 		return
 	var time_gap = 10.0
 	if wheel_sets.size() > 0:
-		time_gap = abs(song_player.current_animation_position - wheel_sets.front().time)
+		time_gap = abs(Conductor.time() - wheel_sets.front().time)
 	if time_gap <= 5.0 and !wheel_sets.front().node.tracking:
 		wheel_sets.front().node.tracking=true
-	if wheel_sets.size() > 0 and time_gap <= wheel_sets.front().node.beat_length/2.0 and wheel_sets.front().node.beat >= 0:
+	if wheel_sets.size() > 0 and time_gap <= SWITCH_LEAD and wheel_sets.front().node.beat >= 0:
 		var current_wheel = wheel_sets.pop_front()
 		var small_wheel = current_wheel.node
 		rcount+=1
@@ -27,6 +31,32 @@ func _process(_delta):
 			var tween = get_tree().create_tween()
 			var big_wheel = small_wheel.get_parent().get_parent()
 			tween.tween_property(big_wheel,"rotation_degrees:z",big_wheel.rotation_degrees.z-stepper,0.15)
+
+## Judge a button press at song time t against the active wheel(s) on that side.
+func handle_press(right: bool, t: float):
+	var side = $Right if right else $Left
+	var best_wheel = null
+	var best_idx = -1
+	var best_gap = INF
+	var any_front = false
+	for pivot in side.get_children():
+		if pivot.is_queued_for_deletion() or pivot.get_child_count() == 0:
+			continue
+		var w = pivot.get_child(0)
+		if !w.is_front:
+			continue
+		any_front = true
+		var res = w.nearest_open_note(t)
+		if res[0] >= 0 and res[1] < best_gap:
+			best_wheel = w
+			best_idx = res[0]
+			best_gap = res[1]
+	if !any_front:
+		return # nothing to play on this side (e.g. one-wheel levels)
+	if best_wheel != null and best_gap <= Conductor.to_song(Globals.GOOD_WINDOW):
+		best_wheel.consume_note(best_idx, best_gap, right)
+	else:
+		get_tree().current_scene._miss(right)
 
 func _ready():
 	read_animation(song_player.get_animation(get_tree().current_scene.SongName))

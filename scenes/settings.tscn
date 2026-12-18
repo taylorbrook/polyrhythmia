@@ -67,3 +67,23 @@ size_flags_horizontal = 3
 
 [node name="InputButton" parent="PanelContainer/MarginContainer/VBoxContainer/ScrollContainer/ActionList" instance=ExtResource("1_lin3g")]
 layout_mode = 2
+
+[node name="Calibration" type="HBoxContainer" parent="PanelContainer/MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="OffsetLabel" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer/Calibration"]
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+theme_override_fonts/font = ExtResource("1_kvhqw")
+theme_override_font_sizes/font_size = 40
+text = "audio offset: 0 ms"
+
+[node name="OffsetSlider" type="HSlider" parent="PanelContainer/MarginContainer/VBoxContainer/Calibration"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = -200.0
+max_value = 200.0
+step = 5.0
+tooltip_text = "Raise if your hits feel late, lower if they feel early"

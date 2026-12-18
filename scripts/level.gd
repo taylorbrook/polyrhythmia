@@ -14,11 +14,32 @@ func _ready():
 	$gameOverScreen.visible = false
 	$BigWheels/MainCam/Camera3D/AnimationPlayer.play("entry")
 	await get_tree().create_timer(4.0).timeout
+	if !is_inside_tree():
+		return # left the level during the intro
+	Conductor.attach($SongPlayer, bpm_multiplier)
 	$SongPlayer.play(SongName, 0, bpm_multiplier)
 	$BigWheels/ReactionNotes/AnimationPlayer.speed_scale=Globals.bpm/30.0
 	$BigWheels/ReactionNotes/AnimationPlayer2.speed_scale=Globals.bpm/30.0
 	var tween = create_tween().set_loops()
 	tween.tween_property($BigWheels/OmniLight3D, "light_energy", 1.3, bpm_multiplier).from_current().set_ease(Tween.EASE_OUT)
+
+func _exit_tree():
+	Conductor.detach()
+
+# Presses are handled as events (not polled per frame) and timestamped against
+# the song clock, so multiple presses in one frame each get judged.
+func _input(event):
+	# Esc: leave the level early, same as the game-over "main menu" button.
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		get_tree().change_scene_to_file("res://scenes/menu.tscn")
+		return
+	if !Conductor.is_playing():
+		return
+	if event.is_action_pressed("button1"):
+		$BigWheels.handle_press(false, Conductor.time_now())
+	if event.is_action_pressed("button2"):
+		$BigWheels.handle_press(true, Conductor.time_now())
 
 func fog_setter(val):
 	if is_instance_valid(find_child("Backdrop/WorldEnvironment")):

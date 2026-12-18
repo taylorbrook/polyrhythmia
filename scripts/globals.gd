@@ -4,6 +4,25 @@ var levelName: String = "tutorial_onewheel"
 
 var bpm = 30.0
 
+# --- timing ---
+# Hit windows in real seconds (independent of tempo).
+const PERFECT_WINDOW := 0.060
+const GOOD_WINDOW := 0.130
+# Player calibration: positive = audio reaches you later than the game thinks.
+var audio_offset_ms: float = 0.0
+const SETTINGS_PATH := "user://settings.cfg"
+
+func load_settings():
+	var cfg = ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		audio_offset_ms = float(cfg.get_value("timing", "audio_offset_ms", 0.0))
+
+func save_settings():
+	var cfg = ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("timing", "audio_offset_ms", audio_offset_ms)
+	cfg.save(SETTINGS_PATH)
+
 #There will likely be background loading code in here as well.
 
 #audio spectrum data - may not use the shader materials or image, 
@@ -19,6 +38,7 @@ var image_texture: ImageTexture
 var image: Image
 
 func _ready():
+	load_settings()
 	lerped_spectrum.resize(VU_COUNT)
 	image = Image.create(VU_COUNT,1,false, Image.FORMAT_RGBA8)
 	for i in VU_COUNT:

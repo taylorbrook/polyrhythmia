@@ -13,7 +13,17 @@ enum directions {Clockwise,CounterClockwise}
 @onready var song_player:AnimationPlayer = get_tree().current_scene.get_node("SongPlayer")
 @onready var animation:Animation
 
-var hit = false
+# One wheel revolution = one measure = 2 song seconds (chart authored at 30 BPM).
+const MEASURE := 2.0
+# Markers appear this many song seconds before their note reaches the trigger.
+const LOOKAHEAD := 1.5
+
+# Chart notes for this wheel (song seconds), read from the SongPlayer track.
+var note_times := PackedFloat64Array()
+var _note_done := []        # hit or missed
+var _next_show := 0         # next note whose marker is not shown yet
+var _next_open := 0         # earliest note not yet resolved
+var _base_rot_x := 0.0
 var is_front = false
 var last_played_degrees = 0  # variable to keep track of the last played beat
 var beat = 0
@@ -55,10 +65,11 @@ func _ready():
 	else:
 		$TriggerArea.position.x=0.4
 		wheel.rotation_degrees = Vector3(-90.0,-90.0,-90.0)
+	_base_rot_x = wheel.rotation_degrees.x
 
 var last_beat=-1
 var measure = 0
-func _process(delta):
+func _process(_delta):
 	if is_instance_valid(song_player) and animation == null:
 		if !song_player.is_playing():
 			return
@@ -66,56 +77,83 @@ func _process(delta):
 		if track > animation.get_track_count()-1:
 			spinning=false
 			return
-	if spinning:
-		if direction==directions.Clockwise:
-			wheel.rotation_degrees.x-=beat_steps * delta
-		else:
-			wheel.rotation_degrees.x+=beat_steps * delta
-		#beat = int((song_player.current_animation_position/60.0)/bpm) % beats
-		beat = int(snapped(song_player.current_animation_position,beat_length)) % beats
-		if last_beat!=beat:
-			#flash the marker when an active polymarker goes by.
-#			var current_marker = wheel.get_child(beat).get_node("MeshInstance3D")
-#			if current_marker.visible:
-#				$AnimationPlayer.play("flash_trigger",0.0)
-#				current_marker.hide()
-			if beat == 0:
-				measure+=1
-			last_beat=beat
-		#look in the future 1.5 seconds and activate upcoming beats.
-		if tracking:
-			var cpos = song_player.current_animation_position+1.5
-			if cpos > song_player.current_animation_length:
-				cpos = abs(cpos - song_player.current_animation_length)
-			var fkey = animation.track_find_key(track,cpos,Animation.FIND_MODE_NEAREST)
-			if fkey > -1:
-				var atime = animation.track_get_key_time(track,fkey)
-				var gtime = abs(atime-cpos)
-				if gtime <= beat_length:
-					var fbeat = int(snapped(cpos,(bpm/60.0)/beats)*bps) % beats
-					#var fbeat = int((song_player.current_animation_position/60.0)/bpm) % beats
-					var marker = wheel.get_node("Polymark"+str(fbeat)+"/MeshInstance3D")
-					if !marker.visible:
-						marker.show()
-	var gap = abs(song_player.current_animation_position-snapped(song_player.current_animation_position,beat_length))
-	if Input.is_action_just_pressed("button1") and is_front and $"../..".name=="Left":
-		if !hit and gap <= beat_length and get_node("Wheel/Polymark"+str(beat)+"/MeshInstance3D").visible:
-			register_score(gap,false)
-			hit=true
-		else:
-			miss(false)
-	if Input.is_action_just_pressed("button2") and is_front and $"../..".name=="Right":
-		if !hit and gap <= beat_length and get_node("Wheel/Polymark"+str(beat)+"/MeshInstance3D").visible:
-			register_score(gap,true)
-			hit=true
-		else:
-			miss(true)
+		_load_notes()
+	if !spinning or !Conductor.has_started():
+		return
+	var t := Conductor.time()
+	# Angle comes straight from song time, so it can never drift from the music.
+	var angle := 360.0 * t / MEASURE
+	if direction==directions.Clockwise:
+		wheel.rotation_degrees.x = _base_rot_x - angle
+	else:
+		wheel.rotation_degrees.x = _base_rot_x + angle
+	beat = posmod(int(floor(t * beats / MEASURE)), beats)
+	if last_beat!=beat:
+		if beat == 0:
+			measure+=1
+		last_beat=beat
+	# Show markers for notes coming up within LOOKAHEAD.
+	if tracking:
+		while _next_show < note_times.size() and note_times[_next_show] <= t + LOOKAHEAD:
+			# Notes already passed before this wheel started tracking stay hidden.
+			if _next_show < _next_open or _note_done[_next_show]:
+				_next_show += 1
+				continue
+			var marker = wheel.get_node("Polymark"+str(_marker_index(note_times[_next_show]))+"/MeshInstance3D")
+			if !marker.visible:
+				marker.show()
+			_next_show += 1
+	# Notes that slipped past the good window are misses (only on the active wheel).
+	var late := t - Conductor.to_song(Globals.GOOD_WINDOW)
+	while _next_open < note_times.size() and note_times[_next_open] < late:
+		if !_note_done[_next_open]:
+			_note_done[_next_open] = true
+			if is_front and _next_open < _next_show:
+				miss($"../..".name=="Right")
+		_next_open += 1
 
-func register_score(gap,lr):
-	if gap >= 0.1:
-		get_tree().current_scene._good(lr)
-	elif gap < 0.1:
+func _load_notes():
+	note_times.clear()
+	for k in animation.track_get_key_count(track):
+		note_times.append(animation.track_get_key_time(track, k))
+	_note_done.resize(note_times.size())
+	_note_done.fill(false)
+	_next_show = 0
+	_next_open = 0
+	# Skip notes that are already in the past when this wheel starts tracking.
+	var t := Conductor.time()
+	while _next_show < note_times.size() and note_times[_next_show] < t:
+		_next_show += 1
+
+func _marker_index(note_time: float) -> int:
+	return posmod(roundi(note_time * beats / MEASURE), beats)
+
+## Nearest unresolved, visible note to song time t. Returns [index, gap_song_seconds]
+## or [-1, INF] if none.
+func nearest_open_note(t: float) -> Array:
+	var best := -1
+	var best_gap := INF
+	var i := _next_open
+	while i < _next_show:
+		var gap: float = abs(note_times[i] - t)
+		if !_note_done[i] and gap < best_gap:
+			best = i
+			best_gap = gap
+		elif note_times[i] > t:
+			break
+		i += 1
+	return [best, best_gap]
+
+## Marks a note as hit and scores it. gap is in song seconds.
+func consume_note(idx: int, gap: float, lr: bool):
+	_note_done[idx] = true
+	register_score(gap / Conductor.speed, lr)
+
+func register_score(gap_real,lr):
+	if gap_real <= Globals.PERFECT_WINDOW:
 		get_tree().current_scene._perfect(lr)
+	else:
+		get_tree().current_scene._good(lr)
 
 func miss(lr):
 	get_tree().current_scene._miss(lr)
@@ -125,11 +163,10 @@ func _bpm_setter(val):
 	bps = (Globals.bpm/60.0)*beats
 	beat_steps = (360.0/beats * bps)
 
+# Visual only now: flash the trigger and hide the marker as it passes.
+# Hits and misses are judged by time in _process / BigWheels.handle_press.
 func _on_trigger_shape_area_exited(area):
 	if area.get_node("..").visible:
-		if !hit:
-			miss($"../..".name=="Right")
-		hit=false
 		$AnimationPlayer.play("flash_trigger",0.0)
 		var current_marker = area.get_parent()
 		if current_marker.visible:

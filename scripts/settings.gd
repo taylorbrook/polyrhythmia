@@ -12,8 +12,24 @@ var input_actions = {
 	"button2": "Right Button",
 }
 
+@onready var offset_slider: HSlider = $PanelContainer/MarginContainer/VBoxContainer/Calibration/OffsetSlider
+@onready var offset_label: Label = $PanelContainer/MarginContainer/VBoxContainer/Calibration/OffsetLabel
+
 func _ready():
 	_create_action_list()
+	offset_slider.value = Globals.audio_offset_ms
+	_update_offset_label(Globals.audio_offset_ms)
+	offset_slider.value_changed.connect(_on_offset_changed)
+
+# Calibration: if your hits are judged late, your audio arrives later than the
+# game assumes; raise the offset.
+func _on_offset_changed(value: float):
+	Globals.audio_offset_ms = value
+	_update_offset_label(value)
+	Globals.save_settings()
+
+func _update_offset_label(value: float):
+	offset_label.text = "audio offset: %+d ms" % int(value)
 
 func _create_action_list():
 	InputMap.load_from_project_settings()
